@@ -1,11 +1,9 @@
 import torch
-from geometry.measure import Measure
-from geometry.sampler import OpenLimbSampler
 from tqdm import tqdm
 
 
 class GaussNewton:
-    def __init__(self, measure: Measure, sampler: OpenLimbSampler, component_weight=1E-2, eps=1E-4, iterations=20, initialisation="mean"):
+    def __init__(self, measure, sampler, component_weight=1E-2, eps=1E-4, iterations=20, initialisation="mean"):
         self.measure = measure
         self.sampler = sampler
         self.n_components = sampler.n_components
@@ -15,6 +13,7 @@ class GaussNewton:
         self.initialisation = initialisation
 
     def __call__(self, measurements, iterations=None, initialisation=None):
+        print(f"{measurements.device=}")
         if initialisation is None:
             initialisation = self.initialisation
 
