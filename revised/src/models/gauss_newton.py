@@ -3,7 +3,15 @@ from tqdm import tqdm
 
 
 class GaussNewton:
-    def __init__(self, measure, sampler, component_weight=1E-2, eps=1E-4, iterations=20, initialisation="mean"):
+    def __init__(
+        self,
+        measure,
+        sampler,
+        component_weight=1e-2,
+        eps=1e-4,
+        iterations=20,
+        initialisation="mean",
+    ):
         self.measure = measure
         self.sampler = sampler
         self.n_components = sampler.n_components
@@ -13,7 +21,6 @@ class GaussNewton:
         self.initialisation = initialisation
 
     def __call__(self, measurements, iterations=None, initialisation=None):
-        print(f"{measurements.device=}")
         if initialisation is None:
             initialisation = self.initialisation
 
@@ -22,18 +29,25 @@ class GaussNewton:
 
         if initialisation == "mean":
             initialisation = torch.zeros(
-                (len(measurements), self.n_components), dtype=torch.float64, device=measurements.device)
+                (len(measurements), self.n_components),
+                dtype=torch.float64,
+                device=measurements.device,
+            )
         elif initialisation == "random":
             initialisation = self.sampler.normalise_components(
-                self.sampler.sample(len(measurements)))
+                self.sampler.sample(len(measurements))
+            )
         else:
             raise ValueError(
-                f"Invalid initialisation (mean | random): {initialisation}.")
+                f"Invalid initialisation (mean | random): {initialisation}."
+            )
 
         return torch.stack(
-            [self._process_one(init, m.double(), iterations)
-             for m, init in tqdm(zip(measurements, initialisation, strict=True))],
-            dim=0
+            [
+                self._process_one(init, m.double(), iterations)
+                for m, init in tqdm(zip(measurements, initialisation, strict=True))
+            ],
+            dim=0,
         )
 
     def sample(self, measurements, n=8, iterations=None):
@@ -42,12 +56,21 @@ class GaussNewton:
             iterations = self.iterations
 
         initialisation = self.sampler.normalise_components(
-            self.sampler.sample(len(measurements)*n)).reshape((batch_size, n, -1))
+            self.sampler.sample(len(measurements) * n)
+        ).reshape((batch_size, n, -1))
 
-        return torch.stack([
-            torch.stack([self._process_one(init_i, m.double(), iterations)
-                         for init_i in init]) for m, init in zip(measurements, initialisation, strict=True)
-        ], dim=0)
+        return torch.stack(
+            [
+                torch.stack(
+                    [
+                        self._process_one(init_i, m.double(), iterations)
+                        for init_i in init
+                    ]
+                )
+                for m, init in zip(measurements, initialisation, strict=True)
+            ],
+            dim=0,
+        )
 
     @torch.no_grad()
     def _process_one(self, components, measurements, iterations):
@@ -55,9 +78,11 @@ class GaussNewton:
         measurements = measurements[valid_measurements]
 
         pred_measurements = self.measure(
-            self.sampler.to_mesh(components, True)[0], True, True).squeeze()[valid_measurements]
-        error = (measurements - pred_measurements).pow(2).sum() \
-            + self.component_weight * components.pow(2).sum()
+            self.sampler.to_mesh(components, True)[0], True, True
+        ).squeeze()[valid_measurements]
+        error = (measurements - pred_measurements).pow(
+            2
+        ).sum() + self.component_weight * components.pow(2).sum()
         lambda_ = 1
 
         for _ in range(iterations):
@@ -65,32 +90,39 @@ class GaussNewton:
 
             new_error = torch.inf
             failed_step = False
-            residual = (pred_measurements - measurements)
+            residual = pred_measurements - measurements
             while not (new_error <= error):
                 new_components = components - torch.linalg.solve(
-                    jac.T@jac + (lambda_ + self.component_weight) *
-                    torch.eye(self.n_components, dtype=components.dtype,
-                              device=components.device),
-                    jac.T @ residual + self.component_weight *
-                    components
+                    jac.T @ jac
+                    + (lambda_ + self.component_weight)
+                    * torch.eye(
+                        self.n_components,
+                        dtype=components.dtype,
+                        device=components.device,
+                    ),
+                    jac.T @ residual + self.component_weight * components,
                 )
 
                 new_pred_measurements = self.measure(
-                    self.sampler.to_mesh(new_components, True)[0], True, True).squeeze()[valid_measurements]
+                    self.sampler.to_mesh(new_components, True)[0], True, True
+                ).squeeze()[valid_measurements]
 
-                new_error = (measurements - new_pred_measurements).pow(2).sum() \
-                    + self.component_weight * new_components.pow(2).sum()
+                new_error = (measurements - new_pred_measurements).pow(
+                    2
+                ).sum() + self.component_weight * new_components.pow(2).sum()
 
                 # Weird but should protect against NaN values.
                 # if new_error is NaN then new_error ?? error is false
                 if not (new_error <= error):
                     lambda_ *= 2
 
-                    if lambda_ > 1E8:
+                    if lambda_ > 1e8:
                         failed_step = True
                         break
                 else:
                     lambda_ /= 8
+
+                lambda_ = max(lambda_, 1E-8)
 
             if failed_step:
                 break
@@ -102,6 +134,19 @@ class GaussNewton:
         return components
 
     def _jacobian(self, components, valid_measurements):
+
+        # with torch.enable_grad():
+        #     c = components.detach().requires_grad_(True)
+        #     pred = self.measure(self.sampler.to_mesh(c, True)[0], True, True)  # (B, 7)
+        #     jac = torch.stack(
+        #         [
+        #             torch.autograd.grad(pred[:, k].sum(), c, retain_graph=True)[0]
+        #             for k in range(pred.shape[1])
+        #         ],
+        #         dim=1,
+        #     )  # (B, 7, N)
+
+        #     return jac.T
         variation = self.eps * torch.concat(
             (torch.eye(self.n_components, dtype=components.dtype, device=components.device),
              -torch.eye(self.n_components, dtype=components.dtype, device=components.device)))
@@ -110,5 +155,9 @@ class GaussNewton:
         verts = self.sampler.to_mesh(components_to_measure, True)[0]
         measurements = self.measure(verts, True, True)[:, valid_measurements]
 
-        return ((measurements[:self.n_components] -
+        jac2 = ((measurements[:self.n_components] -
                 measurements[self.n_components:]) / (2*self.eps)).T
+
+        # print(f"{torch.all(torch.isclose(jac.T, jac2))}    {(jac.T - jac2).abs().max()}")
+    
+        return jac2
