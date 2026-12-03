@@ -50,7 +50,7 @@ def main():
     failed = []
     for job, cmd in zip(jobs, commands):
         print(f"\n=== job {job.name} ===\n{' '.join(cmd[2:])}", flush=True)
-        if "--dry-run" not in sys.argv and subprocess.run(cmd).returncode != 0:
+        if "--dry-run" not in sys.argv and subprocess.run(cmd, check=False).returncode != 0:
             failed.append(job.name)
 
     print(f"\n{len(jobs)} jobs, failed: {failed or 'none'}")
